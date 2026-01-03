@@ -1,8 +1,10 @@
 #![no_std]
+#![allow(clippy::needless_return)]
 
 //! Tiny libc-based [`chrono`](https://docs.rs/chrono) replacement
 
 use core::ffi::{c_int, c_long, c_char};
+#[cfg(unix)] use core::mem::MaybeUninit;
 
 /// 64-bit signed integer that represents a Unix timestamp
 #[allow(non_camel_case_types)]
@@ -10,7 +12,7 @@ pub type time_t = i64;
 
 /// Broken-down time structure
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy)]
 pub struct Tm {
     /// [0, 60] Seconds
     pub tm_sec: c_int,
@@ -48,6 +50,10 @@ mod sys {
         pub fn localtime(timep: *const time_t) -> *mut Tm;
         #[cfg(unix)]
         pub fn localtime_r(timep: *const time_t, result: *mut Tm) -> *mut Tm;
+        #[cfg(windows)]
+        pub fn mkgmtime(timeptr: *mut Tm) -> time_t;
+        #[cfg(unix)]
+        pub fn timegm(tm: *mut Tm) -> time_t;
     }
 }
 
@@ -67,7 +73,7 @@ pub fn gmtime(time: time_t) -> Option<Tm> {
     }
 
     #[cfg(unix)] unsafe {
-        let mut tm = core::mem::MaybeUninit::uninit();
+        let mut tm = MaybeUninit::zeroed();
         let ret = sys::gmtime_r(&time as *const time_t, tm.as_mut_ptr());
         if ret.is_null() { return None; }
         return Some(tm.assume_init());
@@ -83,18 +89,37 @@ pub fn localtime(time: time_t) -> Option<Tm> {
     }
 
     #[cfg(unix)] unsafe {
-        let mut tm = core::mem::MaybeUninit::uninit();
+        let mut tm = MaybeUninit::zeroed();
         let ret = sys::localtime_r(&time as *const time_t, tm.as_mut_ptr());
         if ret.is_null() { return None; }
         return Some(tm.assume_init());
     };
 }
 
+/// Convert broken-down [`Tm`] into a unix timestamp
+///
+/// Returns `None` on overflow, or (on windows) when it is out of range.
+/// Range: from midnight, January 1, 1970, UTC to 23:59:59, December 31, 3000, UTC
+pub fn timegm(mut tm: Tm) -> Option<time_t> {
+    let ret;
+    #[cfg(windows)] unsafe {
+        ret = sys::mkgmtime(&mut tm as *mut Tm);
+    }
+
+    #[cfg(unix)] unsafe {
+        ret = sys::timegm(&mut tm as *mut Tm);
+    }
+
+    if ret == -1 { return None; }
+    Some(ret)
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
+
     #[test]
-    fn test_httpdate() {
+    fn test_gmtime() {
         let tm = gmtime(1740607859).unwrap();
         // 1740607859 = Wed 26 Feb 2025 22:10:59 GMT
         assert_eq!(3, tm.tm_wday);   // Wed
@@ -104,5 +129,19 @@ mod test {
         assert_eq!(22, tm.tm_hour);
         assert_eq!(10, tm.tm_min);
         assert_eq!(59, tm.tm_sec);   // 22:10:59
+    }
+
+    #[test]
+    fn test_timegm() {
+        let tm = Tm {
+            tm_year: 2026 - 1900,
+            tm_mon: 0,
+            tm_mday: 3,
+            tm_hour: 23,
+            tm_min: 6,
+            tm_sec: 46,
+            ..Default::default()
+        };
+        assert_eq!(1767481606, timegm(tm).unwrap());
     }
 }

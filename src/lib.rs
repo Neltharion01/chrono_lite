@@ -143,5 +143,18 @@ mod test {
             ..Default::default()
         };
         assert_eq!(1767481606, timegm(tm).unwrap());
+
+        // Should not return None
+        // But I'm not sure how to fix it, for now
+        let tm = Tm {
+            tm_year: 1970 - 1900,
+            tm_mon: 0,
+            tm_mday: 1,
+            tm_hour: 0,
+            tm_min: 0,
+            tm_sec: -1,
+            ..Default::default()
+        };
+        assert_eq!(-1, timegm(tm).unwrap());
     }
 }

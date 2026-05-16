@@ -32,9 +32,11 @@ pub struct Tm {
     pub tm_yday: c_int,
     /// Daylight savings flag
     pub tm_isdst: c_int,
-    /// Seconds East of UTC
+    /// Seconds East of UTC (not available on Windows)
+    #[cfg(not(windows))]
     pub tm_gmtoff: c_long,
-    /// Timezone abbreviation
+    /// Timezone abbreviation (not available on Windows)
+    #[cfg(not(windows))]
     pub tm_zone: *const c_char,
 }
 

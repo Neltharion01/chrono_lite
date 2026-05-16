@@ -51,7 +51,7 @@ mod sys {
         #[cfg(unix)]
         pub fn localtime_r(timep: *const time_t, result: *mut Tm) -> *mut Tm;
         #[cfg(windows)]
-        pub fn mkgmtime(timeptr: *mut Tm) -> time_t;
+        pub fn _mkgmtime(timeptr: *mut Tm) -> time_t;
         #[cfg(unix)]
         pub fn timegm(tm: *mut Tm) -> time_t;
     }
@@ -103,7 +103,7 @@ pub fn localtime(time: time_t) -> Option<Tm> {
 pub fn timegm(mut tm: Tm) -> Option<time_t> {
     let ret;
     #[cfg(windows)] unsafe {
-        ret = sys::mkgmtime(&mut tm as *mut Tm);
+        ret = sys::_mkgmtime(&mut tm as *mut Tm);
     }
 
     #[cfg(unix)] unsafe {

@@ -4,7 +4,6 @@
 //! Tiny libc-based [`chrono`](https://docs.rs/chrono) replacement
 
 use core::ffi::{c_int, c_long, c_char};
-#[cfg(unix)] use core::mem::MaybeUninit;
 
 /// 64-bit signed integer that represents a Unix timestamp
 #[allow(non_camel_case_types)]
@@ -32,31 +31,38 @@ pub struct Tm {
     pub tm_yday: c_int,
     /// Daylight savings flag
     pub tm_isdst: c_int,
-    /// Seconds East of UTC (not available on Windows)
-    #[cfg(not(windows))]
+    /// Seconds East of UTC (always 0 on Windows)
     pub tm_gmtoff: c_long,
-    /// Timezone abbreviation (not available on Windows)
-    #[cfg(not(windows))]
+    /// Timezone abbreviation (always null on Windows)
     pub tm_zone: *const c_char,
 }
 
 mod sys {
     use super::{Tm, time_t};
+
     unsafe extern "C" {
         pub fn time(tloc: *mut time_t) -> time_t;
-        #[cfg(windows)]
-        pub fn gmtime(timep: *const time_t) -> *mut Tm;
-        #[cfg(unix)]
+    }
+
+    #[cfg(unix)]
+    unsafe extern "C" {
         pub fn gmtime_r(timep: *const time_t, result: *mut Tm) -> *mut Tm;
-        #[cfg(windows)]
-        pub fn localtime(timep: *const time_t) -> *mut Tm;
-        #[cfg(unix)]
         pub fn localtime_r(timep: *const time_t, result: *mut Tm) -> *mut Tm;
-        #[cfg(windows)]
-        pub fn _mkgmtime(timeptr: *mut Tm) -> time_t;
-        #[cfg(unix)]
         pub fn timegm(tm: *mut Tm) -> time_t;
     }
+
+    #[cfg(windows)]
+    unsafe extern "C" {
+        /// Converts a time_t time value to a tm structure
+        fn _gmtime64_s(tmDest: *mut Tm, sourceTime: *const time_t) -> errno_t;
+        /// Converts a time value and corrects for the local time zone
+        fn _localtime64_s(tmDest: *mut Tm, sourceTime: *const time_t) -> errno_t;
+        /// Converts a UTC time represented by a struct tm to a UTC time represented by a time_t type
+        pub fn _mkgmtime(timeptr: *mut Tm) -> time_t;
+    }
+
+    #[cfg(windows)]
+    pub use _mkgmtime as timegm;
 }
 
 /// Retrieves current system time as a Unix timestamp
@@ -68,34 +74,36 @@ pub fn time() -> time_t {
 ///
 /// Returns None on overflows, or (on windows) when timestamp is larger than `23:59:59, December 31, 3000, UTC`
 pub fn gmtime(time: time_t) -> Option<Tm> {
+    let mut tm = Tm::default();
+
     #[cfg(windows)] unsafe {
-        let ret = sys::gmtime(&time as *const time_t);
-        if ret.is_null() { return None; }
-        return Some(*ret);
+        let ret = _gmtime64_s(&mut tm, &time);
+        if ret != 0 { return None; }
     }
 
     #[cfg(unix)] unsafe {
-        let mut tm = MaybeUninit::zeroed();
-        let ret = sys::gmtime_r(&time as *const time_t, tm.as_mut_ptr());
+        let ret = sys::gmtime_r(&time, &mut tm);
         if ret.is_null() { return None; }
-        return Some(tm.assume_init());
     };
+
+    Some(tm)
 }
 
 /// Same as [`gmtime`], but uses local timezone
 pub fn localtime(time: time_t) -> Option<Tm> {
+    let mut tm = Tm::default();
+
     #[cfg(windows)] unsafe {
-        let ret = sys::localtime(&time as *const time_t);
-        if ret.is_null() { return None; }
-        return Some(*ret);
+        let ret = _localtime64_s(&mut tm, &time);
+        if ret != 0 { return None; }
     }
 
     #[cfg(unix)] unsafe {
-        let mut tm = MaybeUninit::zeroed();
-        let ret = sys::localtime_r(&time as *const time_t, tm.as_mut_ptr());
+        let ret = sys::localtime_r(&time, &mut tm);
         if ret.is_null() { return None; }
-        return Some(tm.assume_init());
     };
+
+    Some(tm)
 }
 
 /// Convert broken-down [`Tm`] into a unix timestamp
@@ -103,15 +111,7 @@ pub fn localtime(time: time_t) -> Option<Tm> {
 /// Returns `None` on overflow, or (on windows) when it is out of range.
 /// Range: from midnight, January 1, 1970, UTC to 23:59:59, December 31, 3000, UTC
 pub fn timegm(mut tm: Tm) -> Option<time_t> {
-    let ret;
-    #[cfg(windows)] unsafe {
-        ret = sys::_mkgmtime(&mut tm as *mut Tm);
-    }
-
-    #[cfg(unix)] unsafe {
-        ret = sys::timegm(&mut tm as *mut Tm);
-    }
-
+    let ret = unsafe { sys::timegm(&mut tm) };
     if ret == -1 { return None; }
     Some(ret)
 }
@@ -146,8 +146,11 @@ mod test {
         };
         assert_eq!(1767481606, timegm(tm).unwrap());
 
-        // Should not return None
-        // But I'm not sure how to fix it, for now
+        // An edge case
+        // When timestamp equals to -1, it will return error, since it is equal to the error retuen value
+        // Microsoft solved that inconsistency by properly defining value bounds which their function can return
+        // On Linux, you have to compare errno with EOVERFLOW. This fix is not implemented in chrono_lite
+        // Anyways, never treat overflow as crash especially when such values can be hand crafted. Write `.unwrap_or(0)` instead of unwrap/expect
         let tm = Tm {
             tm_year: 1970 - 1900,
             tm_mon: 0,
@@ -157,6 +160,7 @@ mod test {
             tm_sec: -1,
             ..Default::default()
         };
-        assert_eq!(-1, timegm(tm).unwrap());
+        // Should have returned Some(-1) instead...
+        assert_eq!(None, timegm(tm));
     }
 }

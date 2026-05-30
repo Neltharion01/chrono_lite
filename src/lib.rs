@@ -54,9 +54,9 @@ mod sys {
     #[cfg(windows)]
     unsafe extern "C" {
         /// Converts a time_t time value to a tm structure
-        fn _gmtime64_s(tmDest: *mut Tm, sourceTime: *const time_t) -> errno_t;
+        pub fn _gmtime64_s(tmDest: *mut Tm, sourceTime: *const time_t) -> i32;
         /// Converts a time value and corrects for the local time zone
-        fn _localtime64_s(tmDest: *mut Tm, sourceTime: *const time_t) -> errno_t;
+        pub fn _localtime64_s(tmDest: *mut Tm, sourceTime: *const time_t) -> i32;
         /// Converts a UTC time represented by a struct tm to a UTC time represented by a time_t type
         pub fn _mkgmtime(timeptr: *mut Tm) -> time_t;
     }
@@ -77,7 +77,7 @@ pub fn gmtime(time: time_t) -> Option<Tm> {
     let mut tm = Tm::default();
 
     #[cfg(windows)] unsafe {
-        let ret = _gmtime64_s(&mut tm, &time);
+        let ret = sys::_gmtime64_s(&mut tm, &time);
         if ret != 0 { return None; }
     }
 
@@ -94,7 +94,7 @@ pub fn localtime(time: time_t) -> Option<Tm> {
     let mut tm = Tm::default();
 
     #[cfg(windows)] unsafe {
-        let ret = _localtime64_s(&mut tm, &time);
+        let ret = sys::_localtime64_s(&mut tm, &time);
         if ret != 0 { return None; }
     }
 
